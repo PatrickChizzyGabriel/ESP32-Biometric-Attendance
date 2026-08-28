@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Attendance — Live Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root{
+    --bg:#0D1216;
+    --panel:#151B20;
+    --panel-2:#1B2229;
+    --border:#232C33;
+    --text:#E7EEF2;
+    --muted:#7C8A93;
+    --muted-2:#54626B;
+    --beacon:#E7A33E;
+    --beacon-dim:#7A5A28;
+    --early:#4ADE80;
+    --late:#F0784A;
+    --danger:#E15B5B;
+    --radius:10px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:'Inter',system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    min-height:100vh;
+  }
+  h1,h2,h3,.display{
+    font-family:'Space Grotesk',sans-serif;
+    font-weight:600;
+    letter-spacing:-0.01em;
+    margin:0;
+  }
+  .mono{font-family:'JetBrains Mono',monospace;}
+  a{color:inherit;}
+  ::selection{background:var(--beacon);color:#1A1200;}
+
+  /* ---------- layout ---------- */
+  .app{display:flex;min-height:100vh;}
+  .sidebar{
+    width:224px;flex-shrink:0;
+    background:var(--panel);
+    border-right:1px solid var(--border);
+    padding:20px 14px;
+    display:flex;flex-direction:column;
+    position:sticky;top:0;height:100vh;
+  }
+  .brand{display:flex;align-items:center;gap:10px;padding:6px 8px 22px;}
+  .brand-mark{
+    width:11px;height:11px;border-radius:50%;
+    background:var(--beacon);
+    box-shadow:0 0 0 3px rgba(231,163,62,0.18);
+  }
+  .brand-text{font-size:14.5px;font-weight:600;font-family:'Space Grotesk',sans-serif;}
+  .brand-sub{font-size:10.5px;color:var(--muted);margin-top:1px;letter-spacing:.04em;text-transform:uppercase;}
+
+  nav{display:flex;flex-direction:column;gap:2px;margin-top:6px;}
+  nav a{
+    display:flex;align-items:center;gap:10px;
+    padding:9px 10px;border-radius:8px;
+    color:var(--muted);text-decoration:none;
+    font-size:13.5px;font-weight:500;
+    cursor:pointer;border:1px solid transparent;
+  }
+  nav a:hover{color:var(--text);background:var(--panel-2);}
+  nav a.active{color:var(--text);background:var(--panel-2);border-color:var(--border);}
+  nav a .dot{width:5px;height:5px;border-radius:50%;background:var(--muted-2);flex-shrink:0;}
+  nav a.active .dot{background:var(--beacon);}
+
+  .sidebar-foot{margin-top:auto;padding-top:14px;border-top:1px solid var(--border);}
+  .conn-row{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted);padding:6px 8px;}
+  .conn-led{width:7px;height:7px;border-radius:50%;background:var(--muted-2);flex-shrink:0;}
+  .conn-led.live{background:var(--early);box-shadow:0 0 6px var(--early);}
+  .conn-led.off{background:var(--danger);}
+  .settings-btn{
+    width:100%;text-align:left;background:none;border:1px solid var(--border);
+    color:var(--muted);padding:8px 10px;border-radius:8px;font-size:12px;
+    cursor:pointer;margin-top:8px;font-family:inherit;
+  }
+  .settings-btn:hover{color:var(--text);border-color:var(--muted-2);}
+
+  main{flex:1;padding:26px 32px 60px;max-width:1180px;}
+  .view{display:none;}
+  .view.active{display:block;}
+  .view-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:20px;gap:12px;flex-wrap:wrap;}
+  .view-head h1{font-size:21px;}
+  .view-head .hint{font-size:12.5px;color:var(--muted);}
+
+  /* ---------- cards / panels ---------- */
+  .card{
+    background:var(--panel);border:1px solid var(--border);
+    border-radius:var(--radius);padding:18px 20px;
+  }
+  .card + .card{margin-top:14px;}
+  .grid-2{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;}
+  @media(max-width:900px){.grid-2{grid-template-columns:1fr;}}
+
+  /* ---------- live beacon card ---------- */
+  .live-card{
+    background:linear-gradient(180deg,#1A140A 0%,var(--panel) 65%);
+    border:1px solid var(--beacon-dim);
+    border-radius:var(--radius);
+    padding:20px 22px;
+    position:relative;overflow:hidden;
+  }
+  .live-card.idle{background:var(--panel);border-color:var(--border);}
+  .live-tag{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--beacon);font-weight:600;}
+  .live-tag .ring{position:relative;width:9px;height:9px;}
+  .live-tag .ring::before,.live-tag .ring::after{
+    content:'';position:absolute;inset:0;border-radius:50%;background:var(--beacon);
+  }
+  .live-tag .ring::after{animation:pulse 1.8s ease-out infinite;}
+  .idle .live-tag{color:var(--muted);}
+  .idle .live-tag .ring::before,.idle .live-tag .ring::after{background:var(--muted-2);animation:none;}
+  @keyframes pulse{
+    0%{transform:scale(1);opacity:.55;}
+    100%{transform:scale(3.2);opacity:0;}
+  }
+  .live-course{font-size:25px;margin-top:10px;}
+  .live-meta{color:var(--muted);font-size:13px;margin-top:4px;}
+  .live-stats{display:flex;gap:22px;margin-top:16px;}
+  .live-stat b{display:block;font-size:22px;font-family:'JetBrains Mono',monospace;}
+  .live-stat span{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;}
+
+  /* ---------- feed ---------- */
+  .feed{margin-top:8px;max-height:420px;overflow:auto;}
+  .feed-row{
+    display:grid;grid-template-columns:70px 1fr 90px 70px;gap:10px;align-items:center;
+    padding:9px 4px;border-bottom:1px solid var(--border);font-size:13px;
+  }
+  .feed-row:last-child{border-bottom:none;}
+  .feed-row .time{color:var(--muted);font-size:12px;}
+  .feed-row .name small{display:block;color:var(--muted);font-size:11.5px;}
+  .tag{
+    display:inline-block;padding:2px 8px;border-radius:20px;font-size:10.5px;
+    font-weight:600;letter-spacing:.03em;text-transform:uppercase;
+  }
+  .tag.early{background:rgba(74,222,128,0.12);color:var(--early);}
+  .tag.late{background:rgba(240,120,74,0.12);color:var(--late);}
+  .tag.fp{color:var(--muted);font-size:10.5px;}
+  .feed-row.fresh{animation:flashin 1.4s ease-out;}
+  @keyframes flashin{
+    0%{background:rgba(231,163,62,0.22);}
+    100%{background:transparent;}
+  }
+
+  /* ---------- tables ---------- */
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th{
+    text-align:left;color:var(--muted);font-weight:500;font-size:11px;
+    text-transform:uppercase;letter-spacing:.04em;
+    padding:8px 10px;border-bottom:1px solid var(--border);
+  }
+  td{padding:9px 10px;border-bottom:1px solid var(--border);}
+  tr:last-child td{border-bottom:none;}
+  tr.clickable{cursor:pointer;}
+  tr.clickable:hover td{background:var(--panel-2);}
+  .matric{font-family:'JetBrains Mono',monospace;font-size:12.5px;}
+  .empty{color:var(--muted);font-size:13px;padding:20px 4px;text-align:center;}
+
+  .pill-list{display:flex;gap:6px;flex-wrap:wrap;}
+  .pill{
+    background:var(--panel-2);border:1px solid var(--border);
+    border-radius:6px;padding:2px 8px;font-size:11.5px;color:var(--muted);
+    font-family:'JetBrains Mono',monospace;
+  }
+  .status-pill{padding:2px 9px;border-radius:20px;font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;}
+  .status-active{background:rgba(231,163,62,0.15);color:var(--beacon);}
+  .status-ended{background:rgba(124,138,147,0.15);color:var(--muted);}
+  .status-upcoming{background:rgba(74,222,128,0.1);color:var(--early);}
+
+  .back-link{font-size:12.5px;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;gap:5px;margin-bottom:12px;}
+  .back-link:hover{color:var(--text);}
+
+  /* ---------- filters ---------- */
+  .filters{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;}
+  select,input[type=text],input[type=date]{
+    background:var(--panel-2);border:1px solid var(--border);color:var(--text);
+    padding:7px 10px;border-radius:7px;font-size:12.5px;font-family:inherit;
+  }
+
+  /* ---------- timetable grid ---------- */
+  .tt-wrap{overflow-x:auto;}
+  .tt-grid{display:grid;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;min-width:760px;}
+  .tt-cell{
+    border-right:1px solid var(--border);border-bottom:1px solid var(--border);
+    padding:8px 8px;min-height:46px;font-size:11.5px;
+  }
+  .tt-head{background:var(--panel-2);font-weight:600;text-align:center;font-family:'Space Grotesk',sans-serif;font-size:12px;}
+  .tt-time{background:var(--panel-2);color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:11px;display:flex;align-items:center;}
+  .tt-course{
+    background:rgba(231,163,62,0.09);border:1px solid var(--beacon-dim);
+    border-radius:6px;padding:3px 6px;font-family:'JetBrains Mono',monospace;
+    font-size:11px;color:var(--beacon);margin-bottom:3px;display:inline-block;
+  }
+
+  /* ---------- settings modal ---------- */
+  .modal-backdrop{
+    position:fixed;inset:0;background:rgba(0,0,0,0.6);
+    display:none;align-items:center;justify-content:center;z-index:100;
+  }
+  .modal-backdrop.open{display:flex;}
+  .modal{
+    background:var(--panel);border:1px solid var(--border);border-radius:12px;
+    padding:24px;width:420px;max-width:90vw;
+  }
+  .modal h2{font-size:16px;margin-bottom:4px;}
+  .modal p{font-size:12.5px;color:var(--muted);margin:6px 0 16px;line-height:1.5;}
+  .field{margin-bottom:12px;}
+  .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px;}
+  .field input{width:100%;}
+  .modal-actions{display:flex;gap:8px;margin-top:16px;}
+  .btn{
+    background:var(--beacon);color:#1A1200;border:none;padding:9px 16px;
+    border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;
+  }
+  .btn.ghost{background:none;border:1px solid var(--border);color:var(--muted);}
+  .btn:hover{filter:brightness(1.08);}
+
+  @media(max-width:760px){
+    .sidebar{position:fixed;left:0;top:0;bottom:0;transform:translateX(-100%);transition:.2s;z-index:50;}
+    .sidebar.open{transform:translateX(0);}
+    main{padding:18px;}
+    .menu-btn{display:block;}
+  }
+
+  /* ---------- login screen ---------- */
+  .login-screen{
+    position:fixed;inset:0;background:var(--bg);
+    display:none;align-items:center;justify-content:center;z-index:200;
+  }
+  .login-screen.open{display:flex;}
+  .login-card{
+    background:var(--panel);border:1px solid var(--border);border-radius:12px;
+    padding:32px;width:360px;max-width:90vw;text-align:center;
+  }
+  .login-beacon{
+    width:14px;height:14px;border-radius:50%;background:var(--beacon);
+    box-shadow:0 0 0 5px rgba(231,163,62,0.16);margin:0 auto 16px;
+  }
+  .login-card h2{font-size:18px;margin-bottom:4px;}
+  .login-card p{font-size:12.5px;color:var(--muted);margin:4px 0 20px;}
+  .login-card .field{text-align:left;}
+  .login-error{
+    color:var(--danger);font-size:12.5px;min-height:16px;margin:8px 0 4px;
+  }
+  .login-card .btn{width:100%;margin-top:6px;}
+  .login-alt{
+    margin-top:16px;font-size:11.5px;color:var(--muted-2);
+    text-decoration:underline;cursor:pointer;
+  }
+  .logout-btn{
+    background:none;border:1px solid var(--border);color:var(--muted);
+    padding:6px 10px;border-radius:8px;font-size:11.5px;cursor:pointer;
+    font-family:inherit;width:100%;margin-top:8px;
+  }
+  .logout-btn:hover{color:var(--text);border-color:var(--muted-2);}
+</style>
+</head>
+<body>
+
+<div class="login-screen" id="loginScreen">
+  <div class="login-card">
+    <div class="login-beacon"></div>
+    <h2>Admin Login</h2>
+    <p>Sign in to view live attendance</p>
+    <div class="field"><label>Email</label><input type="email" id="loginEmail" autocomplete="username"></div>
+    <div class="field"><label>Password</label><input type="password" id="loginPassword" autocomplete="current-password"></div>
+    <div class="login-error" id="loginError"></div>
+    <button class="btn" id="loginBtn">Sign In</button>
+    <div class="login-alt" id="loginChangeProject">Connecting to the wrong project? Change Supabase settings</div>
+  </div>
+</div>
+
+<div class="app" id="appShell" style="display:none">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark"></div>
+      <div>
+        <div class="brand-text">ATTENDANCE</div>
+        <div class="brand-sub">Live Monitor</div>
+      </div>
+    </div>
+    <nav id="nav">
+      <a data-view="dashboard" class="active"><span class="dot"></span>Dashboard</a>
+      <a data-view="timetable"><span class="dot"></span>Timetable</a>
+      <a data-view="courses"><span class="dot"></span>Courses</a>
+      <a data-view="sessions"><span class="dot"></span>Sessions</a>
+      <a data-view="attendance"><span class="dot"></span>Attendance</a>
+      <a data-view="students"><span class="dot"></span>Students</a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="conn-row"><span class="conn-led" id="connLed"></span><span id="connText">Not connected</span></div>
+      <div class="conn-row" id="loggedInAs" style="display:none"></div>
+      <button class="settings-btn" id="settingsBtn">⚙ Supabase settings</button>
+      <button class="logout-btn" id="logoutBtn">Log out</button>
+    </div>
+  </aside>
+
+  <main>
+    <!-- DASHBOARD -->
+    <div class="view active" id="view-dashboard">
+      <div class="view-head">
+        <h1>Dashboard</h1>
+        <span class="hint" id="clockNow"></span>
+      </div>
+      <div id="liveCardWrap"></div>
+      <div class="card" style="margin-top:14px">
+        <h3 style="font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;font-weight:500;margin-bottom:10px">Live Attendance Feed</h3>
+        <div class="feed" id="liveFeed"><div class="empty">Waiting for attendance…</div></div>
+      </div>
+    </div>
+
+    <!-- TIMETABLE -->
+    <div class="view" id="view-timetable">
+      <div class="view-head"><h1>Timetable</h1><span class="hint">All scheduled classes, by day and time</span></div>
+      <div class="card"><div class="tt-wrap" id="timetableGrid">Loading…</div></div>
+    </div>
+
+    <!-- COURSES -->
+    <div class="view" id="view-courses">
+      <div class="view-head"><h1>Courses</h1><span class="hint">Click a course to see its sessions</span></div>
+      <div class="card"><table id="coursesTable"><thead><tr><th>Code</th><th>Level</th></tr></thead><tbody></tbody></table></div>
+    </div>
+
+    <!-- SESSIONS -->
+    <div class="view" id="view-sessions">
+      <div class="view-head"><h1>Sessions</h1><span class="hint">Click a session to see who attended</span></div>
+      <div id="sessionsBackLink"></div>
+      <div class="filters">
+        <select id="sessCourseFilter"><option value="">All courses</option></select>
+        <input type="date" id="sessDateFilter">
+      </div>
+      <div class="card"><table id="sessionsTable">
+        <thead><tr><th>Course</th><th>Date</th><th>Day</th><th>Time</th><th>Type</th><th>Status</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+
+    <!-- ATTENDANCE -->
+    <div class="view" id="view-attendance">
+      <div class="view-head"><h1>Attendance</h1><span class="hint">Click a student to view their record</span></div>
+      <div id="attendanceBackLink"></div>
+      <div class="filters">
+        <select id="attCourseFilter"><option value="">All courses</option></select>
+        <input type="date" id="attDateFilter">
+      </div>
+      <div class="card"><table id="attendanceTable">
+        <thead><tr><th>Time</th><th>Matric</th><th>Name</th><th>Course</th><th>Method</th><th>Status</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+
+    <!-- STUDENTS -->
+    <div class="view" id="view-students">
+      <div class="view-head"><h1>Students</h1><span class="hint">Registered students — PINs are never stored here</span></div>
+      <div class="filters">
+        <input type="text" id="studentSearch" placeholder="Search name or matric…">
+      </div>
+      <div class="card"><table id="studentsTable">
+        <thead><tr><th>Matric No</th><th>Name</th><th>Level</th><th>Courses</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+  </main>
+</div>
+
+<div class="modal-backdrop" id="settingsModal">
+  <div class="modal">
+    <h2>Connect to Supabase</h2>
+    <p>Paste your Supabase project URL and <b>anon (public)</b> key — found in Project Settings → API.
+       Never paste the service_role key here; that one stays on the device only.</p>
+    <div class="field"><label>Project URL</label><input type="text" id="cfgUrl" placeholder="https://xxxxxxxx.supabase.co"></div>
+    <div class="field"><label>Anon (public) key</label><input type="text" id="cfgKey" placeholder="eyJhbGciOi..."></div>
+    <div class="modal-actions">
+      <button class="btn" id="cfgSave">Connect</button>
+      <button class="btn ghost" id="cfgCancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================================
+// CONFIG / CONNECTION
+// ============================================================================
+let sb = null;
+let currentCourseFilter = null;   // set when arriving at Sessions via a Course click
+let currentSessionFilter = null;  // set when arriving at Attendance via a Session click
+let liveChannel = null;
+
+function loadConfig(){
+  return {
+    url: localStorage.getItem('sb_url') || '',
+    key: localStorage.getItem('sb_key') || ''
+  };
+}
+function saveConfig(url, key){
+  localStorage.setItem('sb_url', url);
+  localStorage.setItem('sb_key', key);
+}
+
+function initSupabase(){
+  const cfg = loadConfig();
+  if (!cfg.url || !cfg.key){
+    document.getElementById('loginScreen').classList.remove('open');
+    openSettings();
+    return;
+  }
+  try{
+    sb = supabase.createClient(cfg.url, cfg.key);
+    setConn(true);
+
+    // Auth gate: nothing in .app renders until a real Supabase Auth session exists.
+    sb.auth.onAuthStateChange((_event, session) => {
+      if (session) { showApp(session); } else { showLogin(); }
+    });
+    sb.auth.getSession().then(({data}) => {
+      if (data.session) showApp(data.session); else showLogin();
+    });
+  }catch(e){
+    console.error(e);
+    setConn(false);
+    showLogin();
+  }
+}
+
+function setConn(ok){
+  const led = document.getElementById('connLed');
+  const txt = document.getElementById('connText');
+  led.className = 'conn-led ' + (ok ? 'live' : 'off');
+  txt.textContent = ok ? 'Connected' : 'Not connected';
+}
+
+function showLogin(){
+  document.getElementById('appShell').style.display = 'none';
+  document.getElementById('loginScreen').classList.add('open');
+  document.getElementById('loginError').textContent = '';
+}
+
+function showApp(session){
+  document.getElementById('loginScreen').classList.remove('open');
+  document.getElementById('appShell').style.display = 'flex';
+  const who = document.getElementById('loggedInAs');
+  who.style.display = 'flex';
+  who.innerHTML = '<span class="conn-led live"></span><span>' + (session.user && session.user.email ? session.user.email : 'Signed in') + '</span>';
+  loadAllViews();
+  subscribeRealtime();
+}
+
+async function doLogin(){
+  const email = document.getElementById('loginEmail').value.trim();
+  const password = document.getElementById('loginPassword').value;
+  const errEl = document.getElementById('loginError');
+  errEl.textContent = '';
+  if (!email || !password){ errEl.textContent = 'Enter both email and password.'; return; }
+  const btn = document.getElementById('loginBtn');
+  btn.disabled = true; btn.textContent = 'Signing in…';
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  btn.disabled = false; btn.textContent = 'Sign In';
+  if (error) errEl.textContent = error.message;
+  // onAuthStateChange fires showApp() automatically on success
+}
+
+document.getElementById('loginBtn').onclick = doLogin;
+document.getElementById('loginPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+document.getElementById('loginChangeProject').onclick = () => {
+  document.getElementById('loginScreen').classList.remove('open');
+  openSettings();
+};
+document.getElementById('logoutBtn').onclick = async () => {
+  if (liveChannel){ sb.removeChannel(liveChannel); liveChannel = null; }
+  await sb.auth.signOut();
+  document.getElementById('loggedInAs').style.display = 'none';
+};
+
+document.getElementById('settingsBtn').onclick = openSettings;
+document.getElementById('cfgCancel').onclick = () => document.getElementById('settingsModal').classList.remove('open');
+document.getElementById('cfgSave').onclick = () => {
+  const url = document.getElementById('cfgUrl').value.trim().replace(/\/$/,'');
+  const key = document.getElementById('cfgKey').value.trim();
+  if (!url || !key) return;
+  saveConfig(url, key);
+  document.getElementById('settingsModal').classList.remove('open');
+  initSupabase();
+};
+function openSettings(){
+  const cfg = loadConfig();
+  document.getElementById('cfgUrl').value = cfg.url;
+  document.getElementById('cfgKey').value = cfg.key;
+  document.getElementById('settingsModal').classList.add('open');
+}
+
+// ============================================================================
+// NAVIGATION
+// ============================================================================
+document.getElementById('nav').addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-view]');
+  if (!a) return;
+  goToView(a.dataset.view);
+});
+
+function goToView(name, opts){
+  opts = opts || {};
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.querySelectorAll('nav a').forEach(a => a.classList.remove('active'));
+  document.getElementById('view-' + name).classList.add('active');
+  const navLink = document.querySelector('nav a[data-view="' + name + '"]');
+  if (navLink) navLink.classList.add('active');
+
+  if (name === 'sessions'){
+    currentCourseFilter = opts.course || null;
+    renderSessionsBackLink();
+    document.getElementById('sessCourseFilter').value = currentCourseFilter || '';
+    loadSessions();
+  }
+  if (name === 'attendance'){
+    currentSessionFilter = (opts.sessionId !== undefined) ? opts.sessionId : null;
+    renderAttendanceBackLink();
+    loadAttendance();
+  }
+  if (name === 'students' && opts.highlightMatric){
+    loadStudents(opts.highlightMatric);
+  }
+}
+
+function renderSessionsBackLink(){
+  const el = document.getElementById('sessionsBackLink');
+  if (currentCourseFilter){
+    el.innerHTML = '<div class="back-link" onclick="clearSessionsFilter()">← All courses (showing ' + escapeHtml(currentCourseFilter) + ' only)</div>';
+  } else {
+    el.innerHTML = '';
+  }
+}
+function clearSessionsFilter(){ currentCourseFilter = null; document.getElementById('sessCourseFilter').value=''; renderSessionsBackLink(); loadSessions(); }
+
+function renderAttendanceBackLink(){
+  const el = document.getElementById('attendanceBackLink');
+  if (currentSessionFilter !== null){
+    el.innerHTML = '<div class="back-link" onclick="clearAttendanceFilter()">← All sessions (showing session #' + currentSessionFilter + ' only)</div>';
+  } else {
+    el.innerHTML = '';
+  }
+}
+function clearAttendanceFilter(){ currentSessionFilter = null; renderAttendanceBackLink(); loadAttendance(); }
+
+// ============================================================================
+// HELPERS
+// ============================================================================
+function escapeHtml(s){
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtDate(d){ return d || '—'; }
+
+// ============================================================================
+// LOAD ALL VIEWS (initial + periodic light refresh as a fallback to realtime)
+// ============================================================================
+function loadAllViews(){
+  loadDashboard();
+  loadTimetable();
+  loadCourses();
+  loadSessions();
+  loadAttendance();
+  loadStudents();
+}
+
+// ============================================================================
+// DASHBOARD (current/active session + live feed)
+// ============================================================================
+async function loadDashboard(){
+  if (!sb) return;
+  const { data: activeSessions } = await sb.from('sessions').select('*').eq('status','ACTIVE').order('updated_at',{ascending:false}).limit(1);
+  const wrap = document.getElementById('liveCardWrap');
+  const session = activeSessions && activeSessions[0];
+
+  if (!session){
+    wrap.innerHTML = `
+      <div class="live-card idle">
+        <div class="live-tag"><span class="ring"></span>No active session</div>
+        <div class="live-course" style="color:var(--muted)">Attendance is not currently open</div>
+        <div class="live-meta">The dashboard updates automatically the moment a session starts.</div>
+      </div>`;
+    document.getElementById('liveFeed').innerHTML = '<div class="empty">No active session.</div>';
+    return;
+  }
+
+  const { data: rows } = await sb.from('attendance').select('*').eq('device_session_id', session.device_session_id).order('attendance_time',{ascending:false});
+  const count = rows ? rows.length : 0;
+  const early = rows ? rows.filter(r=>r.punctuality==='EARLY').length : 0;
+  const late = rows ? rows.filter(r=>r.punctuality==='LATE').length : 0;
+
+  wrap.innerHTML = `
+    <div class="live-card">
+      <div class="live-tag"><span class="ring"></span>Live session</div>
+      <div class="live-course">${escapeHtml(session.course_code)}</div>
+      <div class="live-meta">${escapeHtml(session.session_date)} · ${escapeHtml(session.day)} · ${escapeHtml(session.start_time)}–${escapeHtml(session.end_time)} · ${escapeHtml(session.type)}</div>
+      <div class="live-stats">
+        <div class="live-stat"><b>${count}</b><span>Checked in</span></div>
+        <div class="live-stat"><b style="color:var(--early)">${early}</b><span>Early</span></div>
+        <div class="live-stat"><b style="color:var(--late)">${late}</b><span>Late</span></div>
+      </div>
+    </div>`;
+
+  renderFeed(rows || []);
+}
+
+function renderFeed(rows, freshId){
+  const feed = document.getElementById('liveFeed');
+  if (!rows.length){ feed.innerHTML = '<div class="empty">No check-ins yet for this session.</div>'; return; }
+  feed.innerHTML = rows.map(r => `
+    <div class="feed-row${freshId===r.id?' fresh':''}">
+      <div class="time mono">${escapeHtml(r.attendance_time)}</div>
+      <div class="name">${escapeHtml(r.student_name)}<small class="mono">${escapeHtml(r.matric_no)}</small></div>
+      <div class="tag ${r.punctuality==='EARLY'?'early':'late'}">${escapeHtml(r.punctuality)}</div>
+      <div class="tag fp">${r.method==='FINGERPRINT'?'FP':'PIN'}</div>
+    </div>`).join('');
+}
+
+// ============================================================================
+// TIMETABLE (Excel-style grid)
+// ============================================================================
+const DAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+
+async function loadTimetable(){
+  if (!sb) return;
+  const { data } = await sb.from('timetable').select('*').order('start_time');
+  const el = document.getElementById('timetableGrid');
+  if (!data || !data.length){ el.innerHTML = '<div class="empty">No timetable entries yet.</div>'; return; }
+
+  const times = [...new Set(data.map(d => d.start_time))].sort();
+  const cols = 8; // time column + 7 days
+  let html = `<div class="tt-grid" style="grid-template-columns:70px repeat(7,1fr)">`;
+  html += `<div class="tt-cell tt-head"></div>`;
+  for (let d=0; d<7; d++) html += `<div class="tt-cell tt-head">${DAY_NAMES[d].slice(0,3)}</div>`;
+
+  times.forEach(t => {
+    html += `<div class="tt-cell tt-time">${escapeHtml(t)}</div>`;
+    for (let d=0; d<7; d++){
+      const matches = data.filter(x => x.start_time===t && x.day===d);
+      html += `<div class="tt-cell">` + matches.map(m => `<span class="tt-course">${escapeHtml(m.course_code)}</span>`).join('') + `</div>`;
+    }
+  });
+  html += `</div>`;
+  el.innerHTML = html;
+}
+
+// ============================================================================
+// COURSES
+// ============================================================================
+async function loadCourses(){
+  if (!sb) return;
+  const { data } = await sb.from('courses').select('*').order('code');
+  const tbody = document.querySelector('#coursesTable tbody');
+  const filterSel = document.getElementById('sessCourseFilter');
+  const attFilterSel = document.getElementById('attCourseFilter');
+  filterSel.innerHTML = '<option value="">All courses</option>';
+  attFilterSel.innerHTML = '<option value="">All courses</option>';
+
+  if (!data || !data.length){ tbody.innerHTML = '<tr><td colspan="2" class="empty">No courses yet.</td></tr>'; return; }
+
+  tbody.innerHTML = data.map(c => `
+    <tr class="clickable" onclick="goToView('sessions',{course:'${escapeHtml(c.code)}'})">
+      <td class="mono">${escapeHtml(c.code)}</td><td>${c.level}</td>
+    </tr>`).join('');
+
+  data.forEach(c => {
+    filterSel.innerHTML += `<option value="${escapeHtml(c.code)}">${escapeHtml(c.code)}</option>`;
+    attFilterSel.innerHTML += `<option value="${escapeHtml(c.code)}">${escapeHtml(c.code)}</option>`;
+  });
+}
+
+// ============================================================================
+// SESSIONS
+// ============================================================================
+document.getElementById('sessCourseFilter').addEventListener('change', (e) => {
+  currentCourseFilter = e.target.value || null;
+  renderSessionsBackLink();
+  loadSessions();
+});
+document.getElementById('sessDateFilter').addEventListener('change', loadSessions);
+
+async function loadSessions(){
+  if (!sb) return;
+  let q = sb.from('sessions').select('*').order('session_date',{ascending:false}).order('start_time',{ascending:false});
+  if (currentCourseFilter) q = q.eq('course_code', currentCourseFilter);
+  const dateVal = document.getElementById('sessDateFilter').value;
+  if (dateVal){
+    const [y,m,d] = dateVal.split('-');
+    q = q.eq('session_date', `${d}/${m}/${y}`);
+  }
+  const { data } = await q;
+  const tbody = document.querySelector('#sessionsTable tbody');
+  if (!data || !data.length){ tbody.innerHTML = '<tr><td colspan="6" class="empty">No sessions found.</td></tr>'; return; }
+
+  tbody.innerHTML = data.map(s => `
+    <tr class="clickable" onclick="goToView('attendance',{sessionId:${s.device_session_id}})">
+      <td class="mono">${escapeHtml(s.course_code)}</td>
+      <td>${escapeHtml(s.session_date)}</td>
+      <td>${escapeHtml(s.day)}</td>
+      <td class="mono">${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</td>
+      <td>${escapeHtml(s.type)}</td>
+      <td><span class="status-pill status-${s.status.toLowerCase()}">${escapeHtml(s.status)}</span></td>
+    </tr>`).join('');
+}
+
+// ============================================================================
+// ATTENDANCE
+// ============================================================================
+document.getElementById('attCourseFilter').addEventListener('change', loadAttendance);
+document.getElementById('attDateFilter').addEventListener('change', loadAttendance);
+
+async function loadAttendance(){
+  if (!sb) return;
+  let q = sb.from('attendance').select('*').order('attendance_time',{ascending:false});
+  if (currentSessionFilter !== null) q = q.eq('device_session_id', currentSessionFilter);
+  const courseVal = document.getElementById('attCourseFilter').value;
+  if (courseVal) q = q.eq('course_code', courseVal);
+  const dateVal = document.getElementById('attDateFilter').value;
+  if (dateVal){
+    const [y,m,d] = dateVal.split('-');
+    q = q.eq('attendance_date', `${d}/${m}/${y}`);
+  }
+  const { data } = await q.limit(300);
+  const tbody = document.querySelector('#attendanceTable tbody');
+  if (!data || !data.length){ tbody.innerHTML = '<tr><td colspan="6" class="empty">No attendance records found.</td></tr>'; return; }
+
+  tbody.innerHTML = data.map(r => `
+    <tr class="clickable" onclick="goToView('students',{highlightMatric:'${escapeHtml(r.matric_no)}'})">
+      <td class="mono">${escapeHtml(r.attendance_time)}</td>
+      <td class="matric">${escapeHtml(r.matric_no)}</td>
+      <td>${escapeHtml(r.student_name)}</td>
+      <td class="mono">${escapeHtml(r.course_code)}</td>
+      <td>${r.method==='FINGERPRINT'?'Fingerprint':'Backup PIN'}</td>
+      <td><span class="tag ${r.punctuality==='EARLY'?'early':'late'}">${escapeHtml(r.punctuality)}</span></td>
+    </tr>`).join('');
+}
+
+// ============================================================================
+// STUDENTS
+// ============================================================================
+document.getElementById('studentSearch').addEventListener('input', () => loadStudents());
+
+async function loadStudents(highlightMatric){
+  if (!sb) return;
+  const { data } = await sb.from('students').select('matric_no,name,level,courses').order('name');
+  const tbody = document.querySelector('#studentsTable tbody');
+  const term = document.getElementById('studentSearch').value.trim().toLowerCase();
+
+  let rows = data || [];
+  if (term) rows = rows.filter(s => s.name.toLowerCase().includes(term) || s.matric_no.toLowerCase().includes(term));
+
+  if (!rows.length){ tbody.innerHTML = '<tr><td colspan="4" class="empty">No students found.</td></tr>'; return; }
+
+  tbody.innerHTML = rows.map(s => {
+    const courseList = (s.courses || '').split(';').filter(Boolean);
+    const isHl = highlightMatric && s.matric_no === highlightMatric;
+    return `
+    <tr${isHl ? ' style="background:rgba(231,163,62,0.1)"' : ''}>
+      <td class="matric">${escapeHtml(s.matric_no)}</td>
+      <td>${escapeHtml(s.name)}</td>
+      <td>${s.level}</td>
+      <td><div class="pill-list">${courseList.map(c=>`<span class="pill">${escapeHtml(c)}</span>`).join('') || '—'}</div></td>
+    </tr>`;
+  }).join('');
+
+  if (highlightMatric){
+    setTimeout(() => {
+      const target = [...tbody.querySelectorAll('td.matric')].find(td => td.textContent === highlightMatric);
+      if (target) target.closest('tr').scrollIntoView({behavior:'smooth', block:'center'});
+    }, 50);
+  }
+}
+
+// ============================================================================
+// REALTIME
+// ============================================================================
+function subscribeRealtime(){
+  if (!sb || liveChannel) return;
+  liveChannel = sb.channel('attendance-live')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'attendance' }, (payload) => {
+      loadDashboard();
+      if (document.getElementById('view-attendance').classList.contains('active')) loadAttendance();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'sessions' }, () => {
+      loadDashboard();
+      if (document.getElementById('view-sessions').classList.contains('active')) loadSessions();
+    })
+    .subscribe();
+}
+
+// ============================================================================
+// CLOCK + BOOT
+// ============================================================================
+function tickClock(){
+  document.getElementById('clockNow').textContent = new Date().toLocaleString(undefined, { weekday:'short', hour:'2-digit', minute:'2-digit', second:'2-digit' });
+}
+setInterval(tickClock, 1000);
+tickClock();
+
+// Fallback light refresh every 20s in case a realtime event is missed
+setInterval(() => { if (sb) loadDashboard(); }, 20000);
+
+initSupabase();
+</script>
+</body>
+</html>
